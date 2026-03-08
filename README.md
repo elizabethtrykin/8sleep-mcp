@@ -78,7 +78,11 @@ Add to Claude Desktop's config (Settings → Developer → Edit Config):
 }
 ```
 
-> **Important**: Adding your user ID to the configuration is required to avoid having to authenticate with email/password on every request. Make sure to get it using one of the methods above.
+> **Note**: User ID and device ID are auto-discovered from the API if not provided. You only need email and password to get started.
+
+#### Credential fallback
+
+The server also reads credentials from `~/.config/eightctl/config.yaml` if environment variables are not set. This is compatible with the [eightctl](https://github.com/steipete/eightctl) CLI tool.
 
 Restart Claude Desktop after saving.
 
@@ -112,7 +116,12 @@ Restart Claude Desktop after saving.
 - `getSleepTiming` - Get bedtime and wake time
 - `getSleepFitnessTrends` - Get sleep fitness trends
 
-### Alarm Management
+### Base (elevation) control
+- `getBaseStatus` - Get current torso/leg angles, moving status, and snore mitigation status
+- `setBaseAngle` - Set torso (0-60°) and leg (0-45°) elevation angles
+- `setBasePreset` - Set a named preset: `sleep`, `relaxing`, or `reading`
+
+### Alarm management
 - `getAlarms` - Get all alarms
 - `setAlarm` - Create new alarm
 - `updateAlarm` - Update existing alarm
@@ -152,5 +161,17 @@ setTemperatureSchedule({
   startTime: "22:00",
   level: -20,
   daysOfWeek: [0,1,2,3,4,5,6]  // Every day
+})
+```
+
+For base elevation:
+```typescript
+setBaseAngle({
+  torsoAngle: 12,  // 0-60 degrees
+  legAngle: 0      // 0-45 degrees
+})
+
+setBasePreset({
+  preset: "reading"  // sleep, relaxing, or reading
 })
 ```

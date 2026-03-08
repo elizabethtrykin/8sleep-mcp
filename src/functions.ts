@@ -1,11 +1,16 @@
 import { User, TemperatureData, SleepData, FunctionSchema } from './types.js';
-import { EightSleepClient, SleepScore, SleepStages, Alarm, DeviceStatus, TemperatureSchedule, UserPreferences } from './eight_sleep_client.js';
+import { EightSleepClient, SleepScore, SleepStages, Alarm, DeviceStatus, TemperatureSchedule, UserPreferences, BaseStatus } from './eight_sleep_client.js';
+import { config } from './config.js';
 
 export class EightSleepFunctions {
   private client: EightSleepClient;
 
   constructor() {
     this.client = new EightSleepClient();
+  }
+
+  async getUserId(): Promise<string> {
+    return await this.client.getUserId();
   }
 
   async getUsers(): Promise<Record<string, User>> {
@@ -165,6 +170,33 @@ export class EightSleepFunctions {
     preferences: Partial<UserPreferences>
   ): Promise<UserPreferences> {
     return await this.client.updateUserPreferences(userId, preferences);
+  }
+
+  // Base (elevation) control
+  async getBaseStatus(userId: string): Promise<BaseStatus> {
+    return await this.client.getBaseStatus(userId);
+  }
+
+  async setBaseAngle(userId: string, torsoAngle: number, legAngle: number): Promise<{ message: string }> {
+    if (torsoAngle < 0 || torsoAngle > 60) {
+      throw new Error('Torso angle must be between 0 and 60 degrees');
+    }
+    if (legAngle < 0 || legAngle > 45) {
+      throw new Error('Leg angle must be between 0 and 45 degrees');
+    }
+    const deviceId = await this.client.getDeviceId();
+    await this.client.setBaseAngle(userId, deviceId, torsoAngle, legAngle);
+    return { message: `Base angle set to torso=${torsoAngle}, leg=${legAngle}` };
+  }
+
+  async setBasePreset(userId: string, preset: string): Promise<{ message: string }> {
+    const validPresets = ['sleep', 'relaxing', 'reading'];
+    if (!validPresets.includes(preset)) {
+      throw new Error(`Invalid preset "${preset}". Must be one of: ${validPresets.join(', ')}`);
+    }
+    const deviceId = await this.client.getDeviceId();
+    await this.client.setBasePreset(userId, deviceId, preset);
+    return { message: `Base preset set to "${preset}"` };
   }
 }
 
@@ -579,6 +611,53 @@ export const FUNCTIONS: Record<string, FunctionSchema> = {
         }
       },
       required: []
+    }
+  },
+  // Base (elevation) control
+  getBaseStatus: {
+    name: 'getBaseStatus',
+    description: 'Get the current status of the Eight Sleep base (elevation). Returns torso/leg angles, moving status, and snore mitigation status.',
+    parameters: {
+      type: 'object',
+      properties: {},
+      required: []
+    }
+  },
+  setBaseAngle: {
+    name: 'setBaseAngle',
+    description: 'Set the base elevation angles for torso and legs. Torso: 0-60 degrees, Legs: 0-45 degrees. Set both to 0 to lay flat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        torsoAngle: {
+          type: 'integer',
+          description: 'Torso elevation angle in degrees (0-60)',
+          minimum: 0,
+          maximum: 60
+        },
+        legAngle: {
+          type: 'integer',
+          description: 'Leg elevation angle in degrees (0-45)',
+          minimum: 0,
+          maximum: 45
+        }
+      },
+      required: ['torsoAngle', 'legAngle']
+    }
+  },
+  setBasePreset: {
+    name: 'setBasePreset',
+    description: 'Set the base to a named elevation preset. Options: "sleep" (flat), "relaxing" (slight incline), "reading" (upright torso).',
+    parameters: {
+      type: 'object',
+      properties: {
+        preset: {
+          type: 'string',
+          enum: ['sleep', 'relaxing', 'reading'],
+          description: 'Preset name: sleep, relaxing, or reading'
+        }
+      },
+      required: ['preset']
     }
   }
 }; 

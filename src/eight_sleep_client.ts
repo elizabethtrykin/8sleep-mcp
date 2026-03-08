@@ -53,60 +53,71 @@ export interface UserPreferences {
   sleepGoal?: number;  // in minutes
 }
 
+export interface BaseStatus {
+  torsoAngle: number;
+  legAngle: number;
+  moving: boolean;
+  snoreMitigationEnabled?: boolean;
+  preset?: string;
+}
+
 export class EightSleepClient {
   private token: string | null = null;
   private userId: string | null = null;
   private client: AxiosInstance;
+  private appClient: AxiosInstance;
   private authClient: AxiosInstance;
 
   constructor() {
+    const defaultHeaders = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'Eight Sleep MCP Client/1.0',
+      'Accept': 'application/json',
+    };
+
     this.client = axios.create({
       baseURL: config.api.baseUrl,
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Eight Sleep MCP Client/1.0',
-        'Accept': 'application/json',
-      },
+      headers: defaultHeaders,
+    });
+
+    this.appClient = axios.create({
+      baseURL: config.api.appApiUrl,
+      headers: defaultHeaders,
     });
 
     this.authClient = axios.create({
       baseURL: config.api.authUrl,
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Eight Sleep MCP Client/1.0',
-        'Accept': 'application/json',
-      },
+      headers: defaultHeaders,
     });
 
-    // Add request interceptor to include auth token
-    this.client.interceptors.request.use(async (config) => {
-      if (!this.token) {
-        await this.authenticate();
-      }
-      if (config.headers && this.token) {
-        config.headers['Authorization'] = `Bearer ${this.token}`;
-      }
-      return config;
-    });
-
-    // Add response interceptor to handle token expiration
-    this.client.interceptors.response.use(
-      (response) => response,
-      async (error: AxiosError) => {
-        if (error.response?.status === 401) {
-          // Token might be expired, try to re-authenticate
-          this.token = null;
+    // Add auth interceptors to both API clients
+    for (const apiClient of [this.client, this.appClient]) {
+      apiClient.interceptors.request.use(async (reqConfig) => {
+        if (!this.token) {
           await this.authenticate();
-          // Retry the original request
-          const config = error.config;
-          if (config && this.token) {
-            config.headers['Authorization'] = `Bearer ${this.token}`;
-            return this.client.request(config);
-          }
         }
-        throw error;
-      }
-    );
+        if (reqConfig.headers && this.token) {
+          reqConfig.headers['Authorization'] = `Bearer ${this.token}`;
+        }
+        return reqConfig;
+      });
+
+      apiClient.interceptors.response.use(
+        (response) => response,
+        async (error: AxiosError) => {
+          if (error.response?.status === 401) {
+            this.token = null;
+            await this.authenticate();
+            const reqConfig = error.config;
+            if (reqConfig && this.token) {
+              reqConfig.headers['Authorization'] = `Bearer ${this.token}`;
+              return apiClient.request(reqConfig);
+            }
+          }
+          throw error;
+        }
+      );
+    }
   }
 
   private async authenticate(): Promise<void> {
@@ -130,13 +141,37 @@ export class EightSleepClient {
       }
 
       this.token = response.data.access_token;
-      this.userId = config.auth.userId;
+      this.userId = config.auth.userId || response.data.userId;
     } catch (error) {
       if (error instanceof AxiosError) {
         throw new Error(`Failed to authenticate with Eight Sleep: ${error.response?.data?.message || error.message}`);
       }
       throw new Error('Failed to authenticate with Eight Sleep');
     }
+  }
+
+  async getUserId(): Promise<string> {
+    if (!this.userId) {
+      await this.authenticate();
+    }
+    if (!this.userId) {
+      throw new Error('Could not determine user ID');
+    }
+    return this.userId;
+  }
+
+  async getDeviceId(): Promise<string> {
+    if (config.auth.deviceId) {
+      return config.auth.deviceId;
+    }
+    // Auto-discover device ID from user profile
+    const userId = await this.getUserId();
+    const response = await this.client.get(`/users/${userId}`);
+    const deviceId = response.data?.user?.currentDevice?.id;
+    if (!deviceId) {
+      throw new Error('Could not determine device ID. Set EIGHT_SLEEP_DEVICE_ID environment variable.');
+    }
+    return deviceId;
   }
 
   async getUsers(): Promise<Record<string, any>> {
@@ -404,5 +439,59 @@ export class EightSleepClient {
   async updateUserPreferences(userId: string, preferences: Partial<UserPreferences>): Promise<UserPreferences> {
     const response = await this.client.patch(`/users/${userId}/preferences`, preferences);
     return response.data.preferences;
+  }
+
+  // Base (elevation) control - uses app-api.8slp.net
+  async getBaseStatus(userId: string): Promise<BaseStatus> {
+    try {
+      const response = await this.appClient.get(`/users/${userId}/base`);
+      return response.data;
+    } catch (error) {
+      if (error instanceof AxiosError) {
+        throw new Error(`Failed to get base status: ${error.response?.data?.message || error.message}`);
+      }
+      throw error;
+    }
+  }
+
+  async setBaseAngle(userId: string, deviceId: string, torsoAngle: number, legAngle: number): Promise<any> {
+    try {
+      const response = await this.appClient.post(
+        `/users/${userId}/base/angle?ignoreDeviceErrors=false`,
+        {
+          deviceId,
+          deviceOnline: true,
+          legAngle,
+          torsoAngle,
+          enableOfflineMode: false,
+        }
+      );
+      return response.data;
+    } catch (error) {
+      if (error instanceof AxiosError) {
+        throw new Error(`Failed to set base angle: ${error.response?.data?.message || error.message}`);
+      }
+      throw error;
+    }
+  }
+
+  async setBasePreset(userId: string, deviceId: string, preset: string): Promise<any> {
+    try {
+      const response = await this.appClient.post(
+        `/users/${userId}/base/angle?ignoreDeviceErrors=false`,
+        {
+          deviceId,
+          deviceOnline: true,
+          preset,
+          enableOfflineMode: false,
+        }
+      );
+      return response.data;
+    } catch (error) {
+      if (error instanceof AxiosError) {
+        throw new Error(`Failed to set base preset: ${error.response?.data?.message || error.message}`);
+      }
+      throw error;
+    }
   }
 } 
