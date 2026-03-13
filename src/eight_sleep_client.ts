@@ -110,6 +110,13 @@ export class EightSleepClient {
   }
 
   private async authenticate(): Promise<void> {
+    // Use pre-obtained token if available (avoids repeated auth / rate limiting)
+    if (config.auth.token) {
+      this.token = config.auth.token;
+      this.userId = config.auth.userId;
+      return;
+    }
+
     if (!config.auth.email || !config.auth.password) {
       throw new Error('Missing required credentials. Please check your .env file for EIGHT_SLEEP_EMAIL and EIGHT_SLEEP_PASSWORD');
     }
